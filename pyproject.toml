@@ -6,7 +6,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "duckdb>=1.1.0",
+    "ipynb>=0.5.1",
     "openai>=1.40.0",
+    "pyyaml>=6.0.4",
 ]
 
 [dependency-groups]
@@ -24,6 +26,9 @@ src = ["src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/conftest.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
