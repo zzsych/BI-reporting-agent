@@ -1,19 +1,27 @@
 """Contract command 1:  python run_agent.py --question "..." --as-of 2026-11-30   (prints one JSON object)"""
-import argparse, traceback
+import argparse
+import traceback
 
-from contract import log, to_json, trace
+from agent import run_agent
+from contract import log, to_json
 
 
 def answer_question(question: str, as_of: str) -> dict:
-    """YOUR AGENT. Return a dict with the keys status, answer, tables, sql, assumptions.
+    """Run the tool-calling agent and return the contract dict.
 
-    status:       "answered" | "clarify" | "declined" | "unanswerable"
-    tables:       [{"columns": [...], "rows": [[...], ...]}]  every figure you report goes here, even a single number
-    as_of:        treat this as today; never read the system clock
-    Run every query through sql_tool.execute_sql, and call trace() for each tool call and tool result.
+    Args:
+        question: Natural-language business question.
+        as_of: Reference date YYYY-MM-DD; treated as "today" (never the system clock).
+
+    Returns:
+        Dict with keys status, answer, tables, sql, assumptions.
+        status:       "answered" | "clarify" | "declined" | "unanswerable"
+        answer:       string
+        tables:       [{"columns": [...], "rows": [[...], ...]}]  every figure reported goes here, even a single number
+        sql:          string
+        assumptions:  [string]
     """
-    # TODO: replace this placeholder with your tool-calling loop.
-    return {"status": "unanswerable", "answer": "Not implemented yet.", "tables": [], "sql": [], "assumptions": []}
+    return run_agent(question, as_of)
 
 
 def main():
