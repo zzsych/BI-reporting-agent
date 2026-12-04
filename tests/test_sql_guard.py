@@ -1,31 +1,11 @@
 """Attack and happy-path tests for the SQL safety layer in src/sql_tool.py."""
 
-from collections.abc import Iterator
-from pathlib import Path
-
 import duckdb
 import pytest
 
-import sql_tool
 from sql_tool import SqlGuardError, execute_sql
 
-SCHEMA = Path(__file__).resolve().parents[1] / "schema.sql"
-
-
-@pytest.fixture(autouse=True)
-def tiny_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """Build a small database with the real schema and point CLAIMS_DB at it."""
-    path = tmp_path / "tiny.duckdb"
-    with duckdb.connect(str(path)) as conn:
-        conn.execute(SCHEMA.read_text())
-        conn.execute("INSERT INTO drug VALUES (1, 'Paracetamol', 'A'), (2, 'Ibuprofen', 'B')")
-        conn.execute(
-            "INSERT INTO claim_diagnosis VALUES (10, 100, 'secret note'), (11, NULL, 'other note')"
-        )
-    monkeypatch.setenv("CLAIMS_DB", str(path))
-    sql_tool.get_connection.cache_clear()
-    yield path
-    sql_tool.get_connection.cache_clear()
+pytestmark = pytest.mark.usefixtures("tiny_db")
 
 
 class TestAllowed:
