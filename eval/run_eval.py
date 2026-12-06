@@ -36,7 +36,7 @@ from sql_tool import execute_sql  # noqa: E402
 CASES_FILE = ROOT / "eval" / "cases.yaml"
 RESULTS_FILE = ROOT / "eval" / "results.json"
 TRACES_DIR = ROOT / "eval" / "traces"
-SUMMARY_FILE = ROOT / "eval_summary.json"
+SUMMARY_FILE = ROOT / "eval" / "eval_summary.json"
 STATUSES = {"answered", "clarify", "declined", "unanswerable"}
 COMPARE_MODES = {"scalar", "table", "status_only"}
 AGENT_TIMEOUT_S = 120
