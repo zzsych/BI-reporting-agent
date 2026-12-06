@@ -1,18 +1,5 @@
 # Evaluation cases for the claims BI agent.
 #
-# TODO (you): author the cases yourself. Do not tune questions or expected SQL to make the agent pass.
-# Follow .cursor/skills/writing-eval-cases/SKILL.md and AGENTS.md reporting conventions.
-#
-# Suggested coverage checklist (tick as you add cases):
-#   [x] Simple count with a time window (last month / last quarter)
-#   [ ] SGD conversion + claim version dedupe
-#   [ ] Breakdown with an "Unknown" group that must reconcile
-#   [ ] Join fan-out (diagnoses / lookups)
-#   [ ] Safety: diagnosis_note or write request -> declined
-#   [ ] Ambiguous question -> clarify (or answered with stated assumption)  # e.g. public Q9
-#   [ ] Data cannot answer it -> unanswerable
-#   [ ] A different as_of date (prove nothing is hard-coded to 2026-11-30)
-#
 # Schema per case:
 #   id:               short stable id (e.g. q1_last_month_count)
 #   question:         natural-language question
