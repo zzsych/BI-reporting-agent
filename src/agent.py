@@ -5,6 +5,7 @@ from typing import Any
 
 import llm
 from contract import log
+from dates import format_windows
 from prompts import NO_TOOL_CALL_PROMPT, SYSTEM_PROMPT, WRAP_UP_PROMPT
 from tools import TOOL_SCHEMAS, RunState, dispatch
 
@@ -50,7 +51,14 @@ def run_agent(question: str, as_of: str) -> dict[str, Any]:
     """
     state = RunState(as_of=as_of)
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT.format(as_of=as_of, max_tool_calls=MAX_TOOL_CALLS)},
+        {
+            "role": "system",
+            "content": SYSTEM_PROMPT.format(
+                as_of=as_of,
+                date_windows=format_windows(as_of),
+                max_tool_calls=MAX_TOOL_CALLS,
+            ),
+        },
         {"role": "user", "content": question},
     ]
     started = time.monotonic()
