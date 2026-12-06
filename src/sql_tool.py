@@ -4,8 +4,9 @@ The agent and run_sql.py both call execute_sql, so the guard tested through run_
 one the agent uses.
 
 Layers, outermost first:
-1. Connection: read_only=True, external (file/HTTP) access disabled, configuration locked.
-2. Statement: exactly one statement, and it must be a SELECT (WITH ... SELECT is a SELECT).
+
+1. Statement: exactly one statement, and it must be a SELECT (WITH ... SELECT is a SELECT).
+2. Connection: read_only=True, external (file/HTTP) access disabled, configuration locked.
 3. Sensitive column, by name: the SQL text must not mention diagnosis_note.
 4. Sensitive column, indirect: the query plan must not read diagnosis_note. This catches SELECT *,
    whole-row references (SELECT cd FROM claim_diagnosis cd), COLUMNS('.*note') and query('...').
