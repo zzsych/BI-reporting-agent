@@ -25,6 +25,7 @@ Set the environment variables listed in [`.env.example`](.env.example):
 
 The agent reads these from the process environment only; it does not load `.env` itself. To use a
 local `.env`:
+`CLAIMS_DB` is also not committed to git, do point the variable in .env to a local copy of database 
 
 ```bash
 cp .env.example .env          # then fill in OPENAI_API_KEY
