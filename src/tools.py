@@ -4,12 +4,13 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from catalogue import render_catalogue
+from catalogue import render_catalogue, rule_assumptions
 from contract import to_json, trace
 from sql_tool import execute_sql
 
 MAX_ROWS_TO_MODEL = 50
 STATUSES = ("answered", "clarify", "declined", "unanswerable")
+RULE_ASSUMPTIONS = rule_assumptions()
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -68,6 +69,14 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "description": "The run_sql statements the answer is based on, verbatim.",
                     },
                     "assumptions": {"type": "array", "items": {"type": "string"}},
+                    "rules_applied": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(RULE_ASSUMPTIONS)},
+                        "description": (
+                            "Ids of catalogue data rules that affected this answer. Their standard "
+                            "wording is added to assumptions automatically; do not repeat it."
+                        ),
+                    },
                 },
                 "required": ["status", "answer", "tables", "sql", "assumptions"],
                 "additionalProperties": False,
@@ -113,6 +122,15 @@ def validate_final_answer(args: dict[str, Any], state: RunState) -> str | None:
             and all(isinstance(row, list) for row in table["rows"])
         ):
             return "Each table needs a 'columns' list and a 'rows' list of lists."
+    rules = args.get("rules_applied", [])
+    if not isinstance(rules, list):
+        return "'rules_applied' must be a list."
+    unknown = [r for r in rules if r not in RULE_ASSUMPTIONS]
+    if unknown:
+        return (
+            f"Unknown rule ids in 'rules_applied': {unknown}. "
+            f"Valid ids: {list(RULE_ASSUMPTIONS)}."
+        )
     ran = {s.strip() for s in state.executed_sql}
     not_run = [s for s in args["sql"] if s.strip() not in ran]
     if not_run:
@@ -120,6 +138,20 @@ def validate_final_answer(args: dict[str, Any], state: RunState) -> str | None:
     if args["status"] == "answered" and not args["tables"]:
         return "An answered question must put its figures in 'tables'."
     return None
+
+
+def merge_assumptions(assumptions: list[str], rules_applied: list[str]) -> list[str]:
+    """Append the catalogue wording of each applied rule to the model's own assumptions.
+
+    Args:
+        assumptions: Assumptions the model wrote.
+        rules_applied: Validated catalogue rule ids.
+
+    Returns:
+        The model's assumptions followed by one sentence per rule, without duplicates, order kept.
+    """
+    merged = [*assumptions, *(RULE_ASSUMPTIONS[r] for r in rules_applied)]
+    return list(dict.fromkeys(merged))
 
 
 def _run_sql(sql: str, state: RunState) -> dict[str, Any]:
@@ -165,7 +197,10 @@ def dispatch(name: str, raw_args: str, state: RunState) -> tuple[str, dict[str, 
         if error:
             content = {"ok": False, "error": error}
         else:
-            final = {k: args[k] for k in ("status", "answer", "tables", "sql", "assumptions")}
+            final = {k: args[k] for k in ("status", "answer", "tables", "sql")}
+            final["assumptions"] = merge_assumptions(
+                args["assumptions"], args.get("rules_applied", [])
+            )
             content = {"ok": True}
     else:
         content = {"ok": False, "error": f"Unknown tool '{name}'."}
