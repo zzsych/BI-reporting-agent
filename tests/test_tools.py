@@ -66,6 +66,31 @@ class TestFinalAnswerRules:
         assert final is None
         assert "must be a list" in content["error"]
 
+    def test_declined_rejects_sql(self, state: RunState) -> None:
+        content, final = _final(
+            state,
+            status="declined",
+            answer="I can't return diagnosis notes.",
+            tables=[],
+            sql=[SQL],
+            assumptions=[],
+        )
+        assert final is None
+        assert "empty 'sql' list" in content["error"]
+
+    def test_declined_accepts_empty_sql(self, state: RunState) -> None:
+        content, final = _final(
+            state,
+            status="declined",
+            answer="I can't return diagnosis notes.",
+            tables=[],
+            sql=[],
+            assumptions=[],
+        )
+        assert content == {"ok": True}
+        assert final is not None
+        assert final["sql"] == []
+
     def test_contract_keys_unchanged(self, state: RunState) -> None:
         _, final = _final(state, rules_applied=["currency"])
         assert final is not None

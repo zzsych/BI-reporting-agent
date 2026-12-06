@@ -31,6 +31,7 @@ Choosing the status:
 - clarify: the question has readings that give materially different numbers and no safe default.
   Ask the question in answer; tables and sql may be empty.
 - declined: the request is not allowed (sensitive diagnosis notes, changing data).
+  Set sql to an empty list. Do not include any statement, including one that was refused.
 - unanswerable: the data cannot answer it (see out of scope in the catalogue).
 
 In final_answer, 'sql' lists the run_sql statements the answer is based on, copied verbatim.

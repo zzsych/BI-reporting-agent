@@ -137,6 +137,8 @@ def validate_final_answer(args: dict[str, Any], state: RunState) -> str | None:
         return "Every entry in 'sql' must be a statement that ran successfully via run_sql, verbatim."
     if args["status"] == "answered" and not args["tables"]:
         return "An answered question must put its figures in 'tables'."
+    if args["status"] == "declined" and args["sql"]:
+        return "A declined request must have an empty 'sql' list. Do not include any statement."
     return None
 
 
