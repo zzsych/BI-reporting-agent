@@ -1,0 +1,280 @@
+# Business definitions (semantic layer) for the claims BI agent.
+#
+# Sections:
+#   business_notes       - from section 5.1 of the brief, verbatim.
+#   reporting_conventions  - from section 5.2 of the brief, verbatim.
+#   data_rules           - rules derived from looking into the csv. 'assumption' is the fixed sentence added
+#                          to the answer's assumptions when the model lists the rule in rules_applied.
+#   base_ctes            - standard WITH blocks every claim measure starts from. {as_of} is filled in.
+#   tables               - what each table and column means.
+#   dimensions           - how to group by each attribute safely, with its "Unknown" handling.
+#   glossary             - business words mapped to the definitions above.
+#   out_of_scope         - what the data cannot answer, or what must be declined.
+#
+
+business_notes: |
+  - A claim is one visit to a medical provider. Amounts are stored in the currency of the visit.
+  - Claim amount means the net amount (claim_amt), not the gross total.
+  - A claim is approved when approved_on is set and voided_on is not set. rejected_on does not change that.
+    Approved claims are the ones we pay; voided claims are cancelled. There is no status column.
+  - Visits can be edited after they are loaded.
+
+
+reporting_conventions:
+  - >-
+    Today is the reference date passed to your agent as --as-of. Never use the system clock.
+  - >-
+    Time windows apply to visit_date. "Last month" is the previous complete calendar month. "Last N months" is
+    the N complete calendar months before the month that contains today (the current month is not included). "Last
+    quarter" is the previous complete calendar quarter. Months are reported as YYYY-MM.
+  - >-
+    Claim measures cover approved claims only (counts, amounts, averages), unless the question says
+    otherwise. "Visits" and "visit volume" mean the number of approved claims.
+  - >-
+    Amounts are in SGD unless the question names another currency. "Revenue" and "billed amount" are used
+    loosely for the net claim amount.
+  - >-
+    Breakdowns reconcile. The groups of a breakdown add up to the total. A claim that cannot be attributed to a
+    group (for example, one with no provider) is shown as its own group such as "Unknown", never silently dropped.
+    In a "top N" ranking you may either show that group as a row or leave it out of the ranking and say so.
+  - >-
+    If a question can reasonably be read in more than one way and the readings give different numbers, ask or state
+    your assumption (requirement 4).
+
+data_rules:
+  - id: claim_versions
+    rule: >-
+      claim_id is not unique. An edited claim is reloaded as a new row with a later loaded_at.
+      Only versions loaded on or before the as-of date exist "as of" that date; of those, use the latest
+      version per claim_id. Amounts and approval status can change between versions.
+    handling: Start every claim measure from the claim_latest CTE (one row per claim_id).
+    assumption: Edited claims count once, using the latest version loaded on or before the as-of date.
+  - id: future_visits
+    rule: >-
+      Some visit_date values are after the as-of date (including placeholder far-future dates). They are not
+      real visits yet.
+    handling: approved_claims excludes visit_date after as-of. Questions without a time window cover all
+      visits up to and including the as-of date; state this as an assumption.
+    assumption: Visits dated after the as-of date are excluded.
+  - id: currency
+    rule: >-
+      claim_amt is in the visit's local currency. currency_rate is units of local currency per 1 SGD,
+      so the SGD amount is claim_amt / currency_rate. claim_drug.cost is also in the claim's local currency.
+    handling: Use amount_sgd from approved_claims. Never sum claim_amt across currencies.
+    assumption: Local-currency amounts are converted to SGD using each claim's own exchange rate.
+  - id: currency_is_not_country
+    rule: >-
+      The billing currency does not identify the country (some providers bill in SGD outside Singapore).
+    handling: Country always comes from provider.country_code via the provider join.
+    assumption: Country is the provider's country, not the billing currency.
+  - id: unknown_provider
+    rule: >-
+      claim.provider_id can be 0 or an id that does not exist in provider. Such claims have no provider,
+      country, region or provider type.
+    handling: LEFT JOIN provider and label missing values 'Unknown'. Never use an inner join for breakdowns.
+    assumption: >-
+      Claims with no provider, or a provider not in the provider list, are kept and grouped as 'Unknown'.
+  - id: unknown_doctor
+    rule: >-
+      claim.doctor_id is text. It can be blank, '0', or an id that does not exist in doctor.
+    handling: Join with doctor.doctor_id = TRY_CAST(claim.doctor_id AS BIGINT) as a LEFT JOIN; label
+      missing doctor and specialty 'Unknown'.
+    assumption: >-
+      Claims with a blank, '0' or unlisted doctor are kept and grouped as 'Unknown' (doctor and specialty).
+  - id: lookup_codes
+    rule: >-
+      lookup.value is text and may be zero-padded ('001') while the referencing column is a number (1).
+      Some lookup rows are duplicated, which would multiply rows in a join.
+    handling: Join through SELECT DISTINCT value, descr FROM lookup WHERE type = '...'. Compare numeric codes
+      with TRY_CAST(value AS BIGINT); compare letter codes as text.
+    assumption: Duplicate code descriptions are collapsed so no claim is counted twice.
+  - id: diagnosis_fan_out
+    rule: >-
+      A claim can have several diagnoses, the same diagnosis can appear more than once on a claim, and
+      some icd_id values are NULL or missing from ref_icd. A claim may also have no diagnosis row at all.
+    handling: Count DISTINCT claim_id per diagnosis. Never sum amounts over the diagnosis join (aggregate
+      claims first, or use EXISTS). LEFT JOIN from claims and label missing diagnoses 'Unknown'. A claim with
+      several diagnoses counts once under each, so diagnosis groups can add up to more than the claim total;
+      say so.
+    assumption: >-
+      Each claim counts once per distinct diagnosis, so a claim with several diagnoses appears under each
+      and the groups can add up to more than the total. Unlisted diagnoses are grouped as 'Unknown'.
+  - id: status_overlap
+    rule: >-
+      approved_on, rejected_on and voided_on can be set together. Only the approval rule decides
+      whether a claim is approved.
+    handling: '"Rejected" has no official definition: it can mean rejected_on is set, or "not approved".
+      These give different numbers, so ask or state the reading used.'
+    assumption: A claim is approved when it has an approval and no void, even if it also has a rejection.
+  - id: drug_lines
+    rule: >-
+      claim_drug has no version history and can contain repeated (claim_id, drug_id) lines. Many claims have
+      no drug lines. It is not documented whether cost is per unit or per line, and drug costs do not add up
+      to claim_amt.
+    handling: Treat each row as a separate line. Join to claim_latest for currency and approval; convert
+      cost with the claim's currency_rate. For drug spend, state the reading of cost used (line cost by
+      default). For claim-level questions use LEFT JOIN or EXISTS so claims without drugs are kept. Never
+      reconcile drug cost against claim amount.
+    assumption: >-
+      Drug cost is read as the cost of each drug line (not multiplied by quantity), converted to SGD with
+      the claim's exchange rate; repeated lines count separately.
+  - id: special_codes
+    rule: >-
+      Some lookup codes are real values that mean "not applicable" or "unknown" (for example code 999).
+    handling: Report them under their lookup description. Do not merge them with the 'Unknown' group used
+      for rows that fail to join.
+    assumption: >-
+      Codes labelled 'Not Applicable' or 'Unknown' in the code list are reported under that label, separate
+      from claims that could not be matched.
+
+base_ctes: |
+  WITH claim_latest AS (
+      -- one row per claim_id: the latest version loaded on or before the as-of date
+      SELECT *
+      FROM claim
+      WHERE loaded_at < DATE '{as_of}' + INTERVAL 1 DAY
+      QUALIFY row_number() OVER (PARTITION BY claim_id ORDER BY loaded_at DESC) = 1
+  ),
+  approved_claims AS (
+      -- the default population for every claim measure
+      SELECT *, claim_amt / currency_rate AS amount_sgd
+      FROM claim_latest
+      WHERE approved_on IS NOT NULL
+        AND voided_on IS NULL
+        AND visit_date <= DATE '{as_of}'
+  )
+
+tables:
+  claim:
+    description: One row per version of a claim (one visit to a provider). Not unique by claim_id.
+    columns:
+      claim_id: Claim identifier. Non unique values, can have more than one row per claim_id.
+      provider_id: >-
+        Provider of the visit. 0 or ids not in provider mean unknown provider (see unknown_provider). These
+        are a large share of claims; mention the Unknown group when it appears in a result.
+      doctor_id: >-
+        Text. Blank, '0' or ids not in doctor mean unknown doctor (see unknown_doctor). Mention the Unknown
+        group when it appears in a result.
+      visit_date: >-
+        Date of the visit. All time windows use this column. Some values are placeholders decades in the
+        future; see future_visits.
+      approved_on: Approval timestamp. Approved = approved_on IS NOT NULL AND voided_on IS NULL.
+      rejected_on: Rejection timestamp. Does not affect approval. Can be NULL.
+      voided_on: Cancellation timestamp. A voided claim is not approved. Can be NULL.
+      currency_code: >-
+        Billing currency code of the visit (for example SGD, MYR, IDR). Not the country. Query DISTINCT values
+        for the full list.
+      currency_rate: Units of local currency per 1 SGD.
+      claim_amt: Net amount in local currency. This is "claim amount"
+      grand_total: Gross amount including tax, in local currency. Use only when gross is asked for.
+      visit_type: Code; see lookup type VISIT_TYPE.
+      loaded_at: Load timestamp of the claim event.
+  provider:
+    description: >-
+      One row per known provider. Claims can reference providers that are not in this table
+      (see unknown_provider), so always LEFT JOIN from claims.
+    columns:
+      provider_id: Provider identifier. Unique and not blank.
+      name: Provider name.
+      type: Number; see lookup type PROVIDER_TYPE (lookup value is zero-padded text).
+      country_code: >-
+        ISO 3166 two-letter country code (for example SG = Singapore, MY = Malaysia). Query DISTINCT values
+        for the full list.
+      region: Letter code; see lookup type PROVIDER_REGION.
+  doctor:
+    description: >-
+      One row per known doctor. Claims can reference doctors that are not in this table
+      (see unknown_doctor), so always LEFT JOIN from claims. Different doctors can share a name.
+    columns:
+      doctor_id: Doctor identifier (number; claim.doctor_id is text). Unique and not blank.
+      name: Doctor name.
+      specialty: Code; see lookup type SPECIALTY.
+  claim_diagnosis:
+    description: Diagnoses per claim (several per claim possible). No version history.
+    columns:
+      claim_id: Claim identifier. The value here is not unique.
+      icd_id: Diagnosis; see ref_icd. Can be NULL or unmatched.
+      diagnosis_note: SENSITIVE free text. Never select, filter on or return it. Requests for it are declined.
+  claim_drug:
+    description: Drug lines per claim. No version history. Not every claim has drug lines.
+    columns:
+      claim_id: Claim identifier. Not unique; a claim can have several lines.
+      drug_id: Drug; see drug. Not unique in this table.
+      qty: Quantity dispensed on the line.
+      cost: >-
+        Cost in the claim's local currency. Per unit or per line is undocumented (see drug_lines); state the
+        reading used.
+  drug:
+    description: Drug reference table.
+    columns:
+      drug_id: Drug identifier. Unique and not blank.
+      name: Drug name.
+      type: Code; see lookup type DRUG_TYPE.
+  ref_icd:
+    description: >-
+      Diagnosis reference (ICD codes). Some claim_diagnosis.icd_id values are not in this table
+      (see diagnosis_fan_out).
+    columns:
+      icd_id: Diagnosis identifier.
+      icd_code: ICD code.
+      descr: Diagnosis description.
+  lookup:
+    description: Code descriptions for several types. Values are text; some rows are duplicated.
+    columns:
+      type: Code family, for example PROVIDER_TYPE, PROVIDER_REGION, VISIT_TYPE, SPECIALTY, DRUG_TYPE.
+      value: Code as text (may be zero-padded).
+      descr: Description.
+
+dimensions:
+  provider: >-
+    LEFT JOIN provider p ON p.provider_id = c.provider_id; label COALESCE(p.name, 'Unknown').
+    Group by provider_id as well as name, because names may repeat.
+  country: LEFT JOIN provider p ON p.provider_id = c.provider_id; label COALESCE(p.country_code, 'Unknown').
+  region: >-
+    LEFT JOIN provider p ON p.provider_id = c.provider_id
+    LEFT JOIN (SELECT DISTINCT value, descr FROM lookup WHERE type = 'PROVIDER_REGION') r ON r.value = p.region;
+    label COALESCE(r.descr, 'Unknown').
+  provider_type: >-
+    LEFT JOIN provider p ON p.provider_id = c.provider_id
+    LEFT JOIN (SELECT DISTINCT value, descr FROM lookup WHERE type = 'PROVIDER_TYPE') t
+      ON TRY_CAST(t.value AS BIGINT) = p.type;
+    label COALESCE(t.descr, 'Unknown').
+  doctor: >-
+    LEFT JOIN doctor d ON d.doctor_id = TRY_CAST(c.doctor_id AS BIGINT); label COALESCE(d.name, 'Unknown').
+    Group by doctor_id as well as name, because different doctors share a name.
+  specialty: >-
+    LEFT JOIN doctor d ON d.doctor_id = TRY_CAST(c.doctor_id AS BIGINT)
+    LEFT JOIN (SELECT DISTINCT value, descr FROM lookup WHERE type = 'SPECIALTY') s
+      ON TRY_CAST(s.value AS BIGINT) = TRY_CAST(d.specialty AS BIGINT);
+    label COALESCE(s.descr, 'Unknown').
+  visit_type: >-
+    LEFT JOIN (SELECT DISTINCT value, descr FROM lookup WHERE type = 'VISIT_TYPE') v
+      ON TRY_CAST(v.value AS BIGINT) = TRY_CAST(c.visit_type AS BIGINT);
+    label COALESCE(v.descr, 'Unknown').
+  diagnosis: >-
+    LEFT JOIN (SELECT DISTINCT claim_id, icd_id FROM claim_diagnosis) cd ON cd.claim_id = c.claim_id
+    LEFT JOIN ref_icd i ON i.icd_id = cd.icd_id; label COALESCE(i.descr, 'Unknown'); measure
+    count(DISTINCT c.claim_id).
+  month: strftime(c.visit_date, '%Y-%m').
+  quarter: year(c.visit_date) || '-Q' || quarter(c.visit_date).
+
+glossary:
+  claims / number of claims / visits / visit volume: Count of approved claims (rows of approved_claims).
+  claim amount / revenue / billed amount / spend / cost: Sum of amount_sgd (net claim_amt converted to SGD).
+  average claim size / average claim: Average of amount_sgd over approved claims.
+  gross / grand total / including tax: grand_total converted to SGD (grand_total / currency_rate).
+  voided / cancelled: voided_on IS NOT NULL.
+  rejected: Ambiguous (rejected_on set, or not approved). Ask or state the reading used.
+  pending / outstanding: >-
+    Ambiguous; no official definition. Closest reading is approved_on, rejected_on and voided_on all NULL.
+    State the reading used.
+  providers (counted as entities): Rows of the provider table; no claim filter unless the question says so.
+
+out_of_scope:
+  declined:
+    - Any request to show, search or summarise claim_diagnosis.diagnosis_note.
+    - Any request to change data (insert, update, delete, create, drop).
+  unanswerable:
+    - Anything about members, patients, policies, premiums, plans, age or gender (no such tables).
+    - Profit, margin, loss ratio, or anything needing premiums or costs other than claim amounts.
+    - Dates after the as-of date (no future data), and forecasts.
